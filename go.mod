@@ -4,7 +4,7 @@ go 1.26.1
 
 require (
 	github.com/labstack/echo/v4 v4.16.6
-	github.com/ncruces/go-sqlite3 v0.38.1
+	github.com/ncruces/go-sqlite3 v0.38.2
 )
 
 require (
