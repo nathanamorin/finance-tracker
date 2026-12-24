@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/nathanamorin/finance-tracker/internal/assetclass"
 	"github.com/nathanamorin/finance-tracker/internal/ingest"
 )
 
@@ -209,30 +210,40 @@ func placeholders(n int) string {
 
 // Holding is a position from an account's most recent snapshot.
 type Holding struct {
-	AccountID    int64    `json:"account_id"`
-	AccountName  string   `json:"account_name"`
-	SecurityID   int64    `json:"security_id"`
-	Symbol       *string  `json:"symbol"`
-	SecurityName string   `json:"security_name"`
-	SecurityType string   `json:"security_type"`
-	AssetClass   *string  `json:"asset_class"`
-	AsOfDate     string   `json:"as_of_date"`
-	Quantity     float64  `json:"quantity"`
-	Price        *float64 `json:"price"`
-	MarketValue  float64  `json:"market_value"`
+	AccountID    int64   `json:"account_id"`
+	AccountName  string  `json:"account_name"`
+	SecurityID   int64   `json:"security_id"`
+	Symbol       *string `json:"symbol"`
+	SecurityName string  `json:"security_name"`
+	SecurityType string  `json:"security_type"`
+	AssetClass   *string `json:"asset_class"`
+	// AssetClassID is the canonical class (internal/assetclass), informed
+	// by looked-up market data when there is any.
+	AssetClassID    string   `json:"asset_class_id"`
+	AssetClassLabel string   `json:"asset_class_label"`
+	AsOfDate        string   `json:"as_of_date"`
+	Quantity        float64  `json:"quantity"`
+	Price           *float64 `json:"price"`
+	MarketValue     float64  `json:"market_value"`
 	// Unvested marks a row built from unvested equity awards: shown for
 	// visibility, but not owned yet.
 	Unvested bool `json:"unvested"`
 }
 
+func (h *Holding) setClass(metaClass *string) {
+	h.AssetClassID = classify(h.SecurityType, h.AssetClass, h.SecurityName, h.Unvested, metaClass)
+	h.AssetClassLabel = assetclass.Label(h.AssetClassID)
+}
+
 // LatestHoldings returns each account's most recent snapshot.
 func (s *Store) LatestHoldings(ctx context.Context) ([]Holding, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT h.account_id, a.name, h.security_id, s.symbol, s.name, s.security_type, s.asset_class, h.as_of_date,
-			h.quantity, h.price, h.market_value_cents
+		SELECT h.account_id, a.name, h.security_id, s.symbol, s.name, s.security_type, s.asset_class, md.asset_class,
+			h.as_of_date, h.quantity, h.price, h.market_value_cents
 		FROM holdings h
 		JOIN accounts a ON a.id = h.account_id
 		JOIN securities s ON s.id = h.security_id
+		LEFT JOIN security_metadata md ON md.security_id = s.id
 		WHERE h.as_of_date = (SELECT max(as_of_date) FROM holdings WHERE account_id = h.account_id)
 		  AND a.closed = 0
 		ORDER BY h.market_value_cents DESC`)
@@ -244,11 +255,13 @@ func (s *Store) LatestHoldings(ctx context.Context) ([]Holding, error) {
 	for rows.Next() {
 		var h Holding
 		var mv int64
+		var metaClass *string
 		if err := rows.Scan(&h.AccountID, &h.AccountName, &h.SecurityID, &h.Symbol, &h.SecurityName, &h.SecurityType,
-			&h.AssetClass, &h.AsOfDate, &h.Quantity, &h.Price, &mv); err != nil {
+			&h.AssetClass, &metaClass, &h.AsOfDate, &h.Quantity, &h.Price, &mv); err != nil {
 			return nil, err
 		}
 		h.MarketValue = ingest.Cents(mv).Dollars()
+		h.setClass(metaClass)
 		out = append(out, h)
 	}
 	return out, rows.Err()
@@ -337,7 +350,7 @@ func (s *Store) LatestPerformance(ctx context.Context) ([]Performance, error) {
 // count them.
 func (s *Store) UnvestedHoldings(ctx context.Context) ([]Holding, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT g.account_id, a.name, g.security_id, s.symbol, s.name, s.security_type, s.asset_class,
+		SELECT g.account_id, a.name, g.security_id, s.symbol, s.name, s.security_type, s.asset_class, NULL,
 			max(g.as_of_date), sum(g.unvested_qty),
 			(SELECT price FROM prices WHERE security_id = g.security_id ORDER BY date DESC LIMIT 1)
 		FROM equity_grants g
@@ -353,10 +366,12 @@ func (s *Store) UnvestedHoldings(ctx context.Context) ([]Holding, error) {
 	out := []Holding{}
 	for rows.Next() {
 		h := Holding{Unvested: true}
+		var metaClass *string
 		if err := rows.Scan(&h.AccountID, &h.AccountName, &h.SecurityID, &h.Symbol, &h.SecurityName, &h.SecurityType,
-			&h.AssetClass, &h.AsOfDate, &h.Quantity, &h.Price); err != nil {
+			&h.AssetClass, &metaClass, &h.AsOfDate, &h.Quantity, &h.Price); err != nil {
 			return nil, err
 		}
+		h.setClass(metaClass)
 		if h.Price != nil {
 			h.MarketValue = math.Round(h.Quantity**h.Price*100) / 100
 		}

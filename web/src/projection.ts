@@ -47,8 +47,16 @@ export const bucketById = Object.fromEntries(BUCKETS.map((b) => [b.id, b])) as R
 export const holdingKey = (h: Pick<Holding, "account_id" | "security_id" | "unvested">) =>
   `${h.account_id}:${h.security_id}:${h.unvested ? "u" : "o"}`;
 
-/** Best-guess bucket from the holding's type, asset class and name. */
-export function classify(h: Pick<Holding, "security_type" | "asset_class" | "security_name" | "unvested">): BucketId {
+const BUCKET_IDS = new Set<string>(BUCKETS.map((b) => b.id));
+
+/**
+ * Bucket for a holding. The server's canonical class (informed by ticker
+ * metadata) wins; otherwise a best guess from type, asset class and name.
+ */
+export function classify(
+  h: Pick<Holding, "security_type" | "asset_class" | "security_name" | "unvested"> & { asset_class_id?: string },
+): BucketId {
+  if (h.asset_class_id && BUCKET_IDS.has(h.asset_class_id)) return h.asset_class_id as BucketId;
   if (h.unvested || h.security_type === "stock") return "single_stock";
   const text = `${h.asset_class ?? ""} ${h.security_name}`.toLowerCase();
   if (h.security_type === "money_market" || h.security_type === "cash" || /stable value|money m|\bcash\b/.test(text)) return "cash";

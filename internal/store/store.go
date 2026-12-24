@@ -61,8 +61,31 @@ type Manager struct {
 	idle    time.Duration
 	loc     *time.Location
 
-	mu   sync.Mutex
-	open map[string]*handle
+	mu     sync.Mutex
+	open   map[string]*handle
+	onOpen func(userID string)
+}
+
+// OnOpen registers fn to be called (outside the manager's lock) each time a
+// user's database is opened. fn must not block; it is meant for queueing
+// background work such as metadata refreshes.
+func (m *Manager) OnOpen(fn func(userID string)) {
+	m.mu.Lock()
+	m.onOpen = fn
+	m.mu.Unlock()
+}
+
+// OpenUsers returns the IDs of users whose databases are open now. User
+// IDs can't be recovered from the data directory (it holds only hashes),
+// so background jobs work on these.
+func (m *Manager) OpenUsers() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := make([]string, 0, len(m.open))
+	for id := range m.open {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 type handle struct {
@@ -95,6 +118,12 @@ func (m *Manager) Acquire(ctx context.Context, userID string) (s *Store, release
 	if userID == "" {
 		return nil, nil, errors.New("store: empty user ID")
 	}
+	var opened func(string)
+	defer func() { // runs after the unlock below
+		if opened != nil {
+			opened(userID)
+		}
+	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -106,6 +135,7 @@ func (m *Manager) Acquire(ctx context.Context, userID string) (s *Store, release
 		}
 		h = &handle{store: st}
 		m.open[userID] = h
+		opened = m.onOpen
 	}
 	h.refs++
 	h.lastUsed = time.Now()

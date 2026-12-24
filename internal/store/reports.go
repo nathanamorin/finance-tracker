@@ -103,15 +103,12 @@ func (s *Store) Summary(ctx context.Context, opts ReportOptions) (*Summary, erro
 		sum.IncludesUnvested = true
 	}
 	byType, bySec, byAcct, byClass := map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}
-	secLabel := map[string]string{}
+	secLabel, classLabel := map[string]string{}, map[string]string{}
 	for _, h := range holdings {
 		sum.TotalValue += h.MarketValue
 		byType[h.SecurityType] += h.MarketValue
-		if h.AssetClass != nil && *h.AssetClass != "" {
-			byClass[*h.AssetClass] += h.MarketValue
-		} else {
-			byClass[h.SecurityType] += h.MarketValue
-		}
+		byClass[h.AssetClassID] += h.MarketValue
+		classLabel[h.AssetClassID] = h.AssetClassLabel
 		key := h.SecurityName
 		if h.Symbol != nil {
 			key = *h.Symbol
@@ -126,7 +123,7 @@ func (s *Store) Summary(ctx context.Context, opts ReportOptions) (*Summary, erro
 	}
 	sum.TotalValue = math.Round(sum.TotalValue*100) / 100
 	sum.AllocationByType = slices(byType, nil, sum.TotalValue)
-	sum.AllocationByClass = slices(byClass, nil, sum.TotalValue)
+	sum.AllocationByClass = slices(byClass, classLabel, sum.TotalValue)
 	sum.AllocationBySecurity = slices(bySec, secLabel, sum.TotalValue)
 	sum.AllocationByAccount = slices(byAcct, nil, sum.TotalValue)
 

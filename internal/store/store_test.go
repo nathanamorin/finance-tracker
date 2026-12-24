@@ -281,7 +281,8 @@ func TestBenefitsCenterImport(t *testing.T) {
 		t.Fatalf("performance: %+v %v", perf, err)
 	}
 	sum, _ := s.Summary(ctx, ReportOptions{})
-	if len(sum.AllocationByClass) != 1 || sum.AllocationByClass[0].Key != "Stocks--US Stocks" {
+	// The source's "Stocks--US Stocks" maps to the canonical class.
+	if len(sum.AllocationByClass) != 1 || sum.AllocationByClass[0].Key != "us_stocks" || sum.AllocationByClass[0].Label != "US stocks" {
 		t.Fatalf("allocation by class: %+v", sum.AllocationByClass)
 	}
 	// Fund summaries never become ledger entries.

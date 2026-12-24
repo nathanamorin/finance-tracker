@@ -12,6 +12,11 @@
 //	FIN_TRACKER_DEV_USER              local development only: user ID to assume when the header is absent
 //	FIN_TRACKER_MAX_UPLOAD_MB         default 25
 //	FIN_TRACKER_IDLE_CLOSE            default 15m; close a user's database after this long unused
+//	FIN_TRACKER_MARKET_DATA           default on; "off" disables all ticker metadata lookups
+//	FIN_TRACKER_OPENFIGI_API_KEY      optional; raises OpenFIGI's rate limit
+//	FIN_TRACKER_ALPHAVANTAGE_API_KEY  optional; adds sector, description and fund breakdowns
+//	FIN_TRACKER_ALPHAVANTAGE_DAILY_LIMIT  default 25; Alpha Vantage calls per UTC day
+//	FIN_TRACKER_METADATA_MAX_AGE      default 168h; how long looked-up metadata stays fresh
 //	TZ                                time zone used for "today" (e.g. America/Chicago)
 package main
 
@@ -34,6 +39,8 @@ import (
 	"github.com/nathanamorin/finance-tracker/internal/ingest/etrade"
 	"github.com/nathanamorin/finance-tracker/internal/ingest/vanguard"
 	"github.com/nathanamorin/finance-tracker/internal/keystore"
+	"github.com/nathanamorin/finance-tracker/internal/marketdata"
+	"github.com/nathanamorin/finance-tracker/internal/metadatasync"
 	"github.com/nathanamorin/finance-tracker/internal/store"
 	"github.com/nathanamorin/finance-tracker/web"
 )
@@ -93,23 +100,36 @@ func run() error {
 		etrade.RestrictedStock{},
 	)
 
+	syncer, err := newMetadataSyncer(stores)
+	if err != nil {
+		return err
+	}
+
 	devUser := os.Getenv("FIN_TRACKER_DEV_USER")
 	if devUser != "" {
 		slog.Warn("FIN_TRACKER_DEV_USER is set: requests without an SSO header are treated as this user. Never use this in a deployment.", "user", devUser)
 	}
 
+	var metadata api.MetadataRefresher
+	if syncer != nil {
+		metadata = syncer // keep a nil *Syncer from becoming a non-nil interface
+	}
 	e := api.New(api.Config{
 		UserHeader:     env("FIN_TRACKER_USER_HEADER", "X-Auth-Request-User"),
 		EmailHeader:    env("FIN_TRACKER_EMAIL_HEADER", "X-Auth-Request-Email"),
 		DevUser:        devUser,
 		MaxUploadBytes: maxMB << 20,
 		Location:       time.Local,
+		Metadata:       metadata,
 	}, stores, registry, web.FS())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	go stores.Run(ctx)
+	if syncer != nil {
+		go syncer.Run(ctx)
+	}
 
 	srv := &http.Server{
 		Addr:              env("FIN_TRACKER_ADDR", ":8080"),
@@ -138,4 +158,35 @@ func run() error {
 	err = srv.Shutdown(shutdownCtx)
 	stores.CloseAll() // flush & close every open database before exit
 	return err
+}
+
+// newMetadataSyncer builds the ticker metadata refresher from the
+// environment, or returns nil when lookups are disabled.
+func newMetadataSyncer(stores *store.Manager) (*metadatasync.Syncer, error) {
+	switch strings.ToLower(env("FIN_TRACKER_MARKET_DATA", "on")) {
+	case "off", "false", "0", "no", "disabled":
+		slog.Info("market data lookups disabled")
+		return nil, nil
+	}
+	maxAge, err := time.ParseDuration(env("FIN_TRACKER_METADATA_MAX_AGE", "168h"))
+	if err != nil || maxAge <= 0 {
+		return nil, errors.New("FIN_TRACKER_METADATA_MAX_AGE must be a positive duration")
+	}
+	chain := marketdata.Chain{marketdata.NewOpenFIGI(os.Getenv("FIN_TRACKER_OPENFIGI_API_KEY"), nil)}
+	providers := []string{"OpenFIGI"}
+	if key := os.Getenv("FIN_TRACKER_ALPHAVANTAGE_API_KEY"); key != "" {
+		limit, err := strconv.Atoi(env("FIN_TRACKER_ALPHAVANTAGE_DAILY_LIMIT", "25"))
+		if err != nil || limit < 0 {
+			return nil, errors.New("FIN_TRACKER_ALPHAVANTAGE_DAILY_LIMIT must be a non-negative integer")
+		}
+		chain = append(chain, marketdata.NewAlphaVantage(key, limit, nil))
+		providers = append(providers, "Alpha Vantage")
+	}
+	os.Unsetenv("FIN_TRACKER_OPENFIGI_API_KEY")
+	os.Unsetenv("FIN_TRACKER_ALPHAVANTAGE_API_KEY")
+	slog.Info("market data lookups enabled", "providers", providers, "max_age", maxAge.String())
+
+	syncer := metadatasync.New(stores, chain, metadatasync.Config{MaxAge: maxAge})
+	stores.OnOpen(syncer.Enqueue)
+	return syncer, nil
 }

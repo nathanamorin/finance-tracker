@@ -3,6 +3,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,16 @@ type Config struct {
 	DevUser        string
 	MaxUploadBytes int64
 	Location       *time.Location
+	// Metadata refreshes ticker metadata; nil when lookups are disabled.
+	Metadata MetadataRefresher
+}
+
+// MetadataRefresher is implemented by *metadatasync.Syncer.
+type MetadataRefresher interface {
+	// Enqueue schedules a background refresh of the user's securities.
+	Enqueue(userID string)
+	// RefreshSecurity looks one security up now.
+	RefreshSecurity(ctx context.Context, st *store.Store, securityID int64) error
 }
 
 // Server holds the API's dependencies.
@@ -77,6 +88,8 @@ func New(cfg Config, stores *store.Manager, registry *ingest.Registry, webFS fs.
 	g.GET("/performance", s.listPerformance)
 	g.GET("/equity", s.equity)
 	g.GET("/securities", s.listSecurities)
+	g.GET("/securities/:id", s.getSecurity)
+	g.POST("/securities/:id/metadata", s.refreshSecurityMetadata)
 	g.GET("/imports", s.listImports)
 	g.POST("/imports", s.createImport, middleware.BodyLimit(fmt.Sprintf("%dB", cfg.MaxUploadBytes+1<<20)))
 	g.GET("/imports/:id/file", s.downloadImportFile)
@@ -273,6 +286,44 @@ func (s *Server) listSecurities(c echo.Context) error {
 	return c.JSON(http.StatusOK, secs)
 }
 
+type securityResponse struct {
+	*store.SecurityDetail
+	LookupsEnabled bool `json:"lookups_enabled"`
+}
+
+// getSecurity returns one security with its stored market-data metadata.
+func (s *Server) getSecurity(c echo.Context) error {
+	id, err := pathID(c)
+	if err != nil {
+		return err
+	}
+	d, err := st(c).GetSecurity(c.Request().Context(), id)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, securityResponse{d, s.cfg.Metadata != nil})
+}
+
+// refreshSecurityMetadata looks the security's ticker up now and returns
+// the updated security.
+func (s *Server) refreshSecurityMetadata(c echo.Context) error {
+	if s.cfg.Metadata == nil {
+		return echo.NewHTTPError(http.StatusConflict, "market data lookups are disabled on this server")
+	}
+	id, err := pathID(c)
+	if err != nil {
+		return err
+	}
+	ctx := c.Request().Context()
+	if err := s.cfg.Metadata.RefreshSecurity(ctx, st(c), id); err != nil {
+		if errors.Is(err, store.ErrInvalid) {
+			return echo.NewHTTPError(http.StatusBadRequest, "this security has no ticker symbol to look up")
+		}
+		return err
+	}
+	return s.getSecurity(c)
+}
+
 func (s *Server) listImports(c echo.Context) error {
 	ims, err := st(c).ListImports(c.Request().Context())
 	if err != nil {
@@ -331,6 +382,9 @@ func (s *Server) createImport(c echo.Context) error {
 	im, err := st(c).SaveImport(c.Request().Context(), src.ID(), path.Base(fh.Filename), content, res)
 	if err != nil {
 		return err
+	}
+	if s.cfg.Metadata != nil {
+		s.cfg.Metadata.Enqueue(identity(c).UserID) // look up any new tickers
 	}
 	return c.JSON(http.StatusCreated, im)
 }

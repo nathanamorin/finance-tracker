@@ -73,6 +73,7 @@ see which pages changed, and the encryption does not detect tampering.
 | `period_performance` | Per-fund summaries over a date range (gain/loss, other activity, return %) from fund-summary sources such as 401(k) sites. Kept out of `transactions` because successive downloads cover overlapping ranges. |
 | `prices` | Known prices per security per day, taken from trades and snapshots. Used to value history. |
 | `equity_grants`, `equity_vests` | Employer stock awards (RSUs) and their vesting tranches. **Unvested shares live only here**, never in `holdings` or `account_balances`. They're valued at the latest price, and reports count them only when asked to (see below). Vested, sellable shares are imported as ordinary holdings. |
+| `security_metadata` | Public market data looked up by ticker (see [Ticker metadata](#ticker-metadata)): status, the derived asset class, the normalized metadata as JSON, and when to check again. |
 | `imports`, `import_files` | Each upload with its stats and warnings. The original file is kept (encrypted) so it can be re-parsed later. |
 
 Money is stored as integer cents. Re-uploading the same or an overlapping
@@ -91,6 +92,41 @@ source would make this exact. Accounts with no transactions at all (such as
 recorded balances instead, carried forward from each balance date, and add
 nothing before their first balance.
 
+## Ticker metadata
+
+Every security with a ticker symbol is looked up through public market-data
+APIs (`internal/marketdata`). The result is stored in that user's own
+encrypted database (`security_metadata`). **Only the ticker is sent**: no
+account, quantity or user information.
+
+- **Providers** run as a chain, and each one can add to what the previous one found:
+  - **OpenFIGI** (always on, no key needed) gives the instrument type
+    (common stock, ETP, open-end fund, fund of funds), name, exchange and FIGI.
+  - **Alpha Vantage** (on when `FIN_TRACKER_ALPHAVANTAGE_API_KEY` is set;
+    [free key](https://www.alphavantage.co/support/#api-key)) adds a company
+    overview for stocks (sector, industry, description, market cap, P/E,
+    dividend yield, beta, 52-week range). For ETFs it adds a fund profile:
+    expense ratio, net assets, sector weights and top holdings. The free tier allows
+    25 calls a day. Each lookup makes one call, chosen from OpenFIGI's type, and
+    the provider pauses until the next UTC day once its budget is used.
+- **When:** after every import, when a user's database opens (their first
+  request after being idle), and hourly for every open database. Found
+  and not-found results are re-checked after `FIN_TRACKER_METADATA_MAX_AGE`
+  (7 days). Partial results, where one provider failed, are retried after 6 hours,
+  and failures after 1 hour. A failed refresh keeps the data from the last
+  successful lookup. An in-memory cache (12 hours) shares results between users.
+  The server can't refresh users who never visit: their user IDs, which unlock their databases, aren't stored.
+- **Asset class:** `internal/assetclass` assigns each holding one
+  canonical class, using the same buckets as Projections. Unvested awards and stocks count as
+  individual stock. Next comes the class derived from metadata (for example, OpenFIGI's
+  "VANGUARD TTL BD MKT IDX-ADM" maps to bonds). Last are the source's own class and the
+  security name. The dashboard's class allocation and the Projections defaults
+  use it, and Projections still lets you override any holding.
+- **Detail view:** select a row on Holdings to see the metadata, the
+  position in each account, and recent activity. **Refresh** looks the ticker up again
+  immediately.
+- Set `FIN_TRACKER_MARKET_DATA=off` to turn all lookups off.
+
 ## Projections
 
 The **Projections** tab explores possible future values from your current
@@ -100,8 +136,8 @@ unit-tested in `projection.test.ts`):
 - Holdings are grouped into asset classes: US stocks, international stocks,
   bonds, cash and stable value, target-date funds, individual and company
   stock (which includes unvested RSUs when "Include unvested" is on), and
-  other. The grouping is guessed from each holding's type, asset class and
-  name, and you can reassign any holding.
+  other. The grouping is the server's canonical class (see
+  [Ticker metadata](#ticker-metadata)), and you can reassign any holding.
 - **Inputs:** timeframe (1 to 50 years); annual contribution (defaults to
   the last 12 months of net contributions) with an optional yearly increase;
   how new money splits across asset classes; inflation, with a
@@ -227,6 +263,11 @@ make docker     # build the production image
 | `FIN_TRACKER_DEV_USER` | | **Local development only.** The user assumed when the SSO header is missing. |
 | `FIN_TRACKER_MAX_UPLOAD_MB` | `25` | |
 | `FIN_TRACKER_IDLE_CLOSE` | `15m` | |
+| `FIN_TRACKER_MARKET_DATA` | `on` | `off` disables all ticker metadata lookups |
+| `FIN_TRACKER_OPENFIGI_API_KEY` | | Optional; raises OpenFIGI's rate limit from 25 requests a minute |
+| `FIN_TRACKER_ALPHAVANTAGE_API_KEY` | | Optional; adds sector, description and fund breakdowns |
+| `FIN_TRACKER_ALPHAVANTAGE_DAILY_LIMIT` | `25` | Alpha Vantage calls per UTC day (`0` = no limit, for paid plans) |
+| `FIN_TRACKER_METADATA_MAX_AGE` | `168h` | How long looked-up metadata counts as fresh |
 | `TZ` | | Sets what "today" means for position snapshots and year-to-date figures |
 
 ## API
@@ -234,7 +275,8 @@ make docker     # build the production image
 All endpoints under `/api` require SSO.
 `GET /api/me`, `/api/meta`, `/api/summary`, `/api/accounts`, `PATCH /api/accounts/:id`,
 `GET /api/transactions?account_id&type&from&to&q&limit&offset`, `/api/holdings`, `/api/performance`, `/api/equity`,
-`/api/securities`, `/api/imports`, `POST /api/imports` (multipart: `file`, optional
+`/api/securities`, `GET /api/securities/:id` (with stored metadata and canonical asset class),
+`POST /api/securities/:id/metadata` (look the ticker up now), `/api/imports`, `POST /api/imports` (multipart: `file`, optional
 `source`, `as_of`), `GET /api/imports/:id/file`, `DELETE /api/imports/:id`,
 `GET /api/reports/value-history?interval=day|week|month` (each point includes `by_account`), `/api/reports/cash-flow?interval=month|year`,
 `/api/reports/income?interval=month|year` (income by security, for the stacked income chart),

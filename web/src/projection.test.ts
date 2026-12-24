@@ -12,6 +12,10 @@ describe("classify", () => {
     asset_class,
     unvested,
   });
+  it("prefers the server's metadata-informed class", () => {
+    expect(classify({ ...h("VANGUARD 500 INDEX ADMIRAL CL"), asset_class_id: "bonds" })).toBe("bonds");
+    expect(classify({ ...h("VANGUARD 500 INDEX ADMIRAL CL"), asset_class_id: "not_a_bucket" })).toBe("us_stocks");
+  });
   it("maps fixture holdings to sensible buckets", () => {
     expect(classify(h("VANGUARD 500 INDEX ADMIRAL CL"))).toBe("us_stocks");
     expect(classify(h("VANGUARD MUN BOND TAX EXEMPT INDEX ADMIRAL CL"))).toBe("bonds");

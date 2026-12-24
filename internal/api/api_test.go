@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -231,5 +233,67 @@ func TestSettingsRoundTripAndIsolation(t *testing.T) {
 	badKey := httptest.NewRequest(http.MethodGet, "/api/settings/..%2Fetc", nil)
 	if rec := do(e, badKey, "alice"); rec.Code != http.StatusBadRequest && rec.Code != http.StatusNotFound {
 		t.Fatalf("bad key: %d", rec.Code)
+	}
+}
+
+// recordingRefresher stands in for the metadata syncer.
+type recordingRefresher struct {
+	enqueued  []string
+	refreshed []int64
+}
+
+func (r *recordingRefresher) Enqueue(userID string) { r.enqueued = append(r.enqueued, userID) }
+func (r *recordingRefresher) RefreshSecurity(_ context.Context, _ *store.Store, id int64) error {
+	r.refreshed = append(r.refreshed, id)
+	return nil
+}
+
+func TestSecurityDetailAndMetadataRefresh(t *testing.T) {
+	// Lookups disabled (the default test server).
+	e := newTestServer(t, "")
+	if rec := upload(t, e, "alice"); rec.Code != http.StatusCreated {
+		t.Fatalf("upload: %d", rec.Code)
+	}
+	rec := do(e, httptest.NewRequest(http.MethodGet, "/api/holdings", nil), "alice")
+	var hs []store.Holding
+	json.Unmarshal(rec.Body.Bytes(), &hs)
+	if len(hs) == 0 || hs[0].AssetClassID == "" || hs[0].AssetClassLabel == "" {
+		t.Fatalf("holdings should carry a canonical class: %+v", hs)
+	}
+	id := hs[0].SecurityID
+	path := "/api/securities/" + strconv.FormatInt(id, 10)
+
+	rec = do(e, httptest.NewRequest(http.MethodGet, path, nil), "alice")
+	var d struct {
+		store.SecurityDetail
+		LookupsEnabled bool `json:"lookups_enabled"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &d) != nil || d.ID != id || d.LookupsEnabled || d.Metadata != nil {
+		t.Fatalf("detail: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(e, httptest.NewRequest(http.MethodPost, path+"/metadata", nil), "alice"); rec.Code != http.StatusConflict {
+		t.Fatalf("refresh while disabled: %d", rec.Code)
+	}
+	if rec := do(e, httptest.NewRequest(http.MethodGet, "/api/securities/99999", nil), "alice"); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing security: %d", rec.Code)
+	}
+
+	// Lookups enabled: imports enqueue the user, and refresh calls through.
+	k := make([]byte, 32)
+	rand.Read(k)
+	ks, _ := keystore.New(base64.StdEncoding.EncodeToString(k), nil)
+	m, _ := store.NewManager(t.TempDir(), ks, time.Minute, time.UTC)
+	t.Cleanup(m.CloseAll)
+	rr := &recordingRefresher{}
+	e = New(Config{UserHeader: "X-Auth-Request-User", MaxUploadBytes: 5 << 20, Location: time.UTC, Metadata: rr},
+		m, ingest.NewRegistry(vanguard.CSV{}), nil)
+	if rec := upload(t, e, "carol"); rec.Code != http.StatusCreated {
+		t.Fatalf("upload: %d", rec.Code)
+	}
+	if len(rr.enqueued) != 1 || rr.enqueued[0] != "carol" {
+		t.Fatalf("import should enqueue a metadata refresh: %v", rr.enqueued)
+	}
+	if rec := do(e, httptest.NewRequest(http.MethodPost, path+"/metadata", nil), "carol"); rec.Code != http.StatusOK || len(rr.refreshed) != 1 {
+		t.Fatalf("refresh: %d %s %v", rec.Code, rec.Body, rr.refreshed)
 	}
 }

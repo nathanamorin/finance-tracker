@@ -69,11 +69,64 @@ export interface Holding {
   security_name: string;
   security_type: string;
   asset_class: string | null;
+  /** canonical class (internal/assetclass), informed by ticker metadata */
+  asset_class_id?: string;
+  asset_class_label?: string;
   as_of_date: string;
   quantity: number;
   price: number | null;
   market_value: number;
   unvested: boolean;
+}
+
+export interface Weight { name: string; weight: number }
+export interface FundHolding { symbol?: string; name: string; weight: number }
+/** Public market data looked up by ticker (internal/marketdata.Metadata). */
+export interface MarketMetadata {
+  symbol: string;
+  name?: string;
+  quote_type?: string;
+  raw_type?: string;
+  exchange?: string;
+  currency?: string;
+  country?: string;
+  sector?: string;
+  industry?: string;
+  description?: string;
+  website?: string;
+  figi?: string;
+  market_cap?: number;
+  pe_ratio?: number;
+  dividend_yield?: number;
+  beta?: number;
+  week52_high?: number;
+  week52_low?: number;
+  expense_ratio?: number;
+  net_assets?: number;
+  inception_date?: string;
+  sectors?: Weight[];
+  top_holdings?: FundHolding[];
+  sources: string[];
+}
+export interface SecurityMetadataRecord {
+  symbol: string;
+  status: "ok" | "partial" | "not_found" | "error";
+  asset_class: string | null;
+  data: Partial<MarketMetadata>;
+  error: string | null;
+  fetched_at: string;
+  next_check_at: string;
+}
+export interface SecurityDetail {
+  id: number;
+  symbol: string | null;
+  name: string;
+  security_type: string;
+  asset_class: string | null;
+  asset_class_id: string;
+  asset_class_label: string;
+  metadata: SecurityMetadataRecord | null;
+  lookups_enabled: boolean;
 }
 
 export interface Performance {
@@ -212,8 +265,10 @@ export const api = {
   holdings: (includeUnvested = false) => request<Holding[]>(`/api/holdings${qs({ include_unvested: includeUnvested ? 1 : undefined })}`),
   performance: () => request<Performance[]>("/api/performance"),
   equity: () => request<Equity>("/api/equity"),
-  transactions: (f: { account_id?: number; type?: string; from?: string; to?: string; q?: string; limit?: number; offset?: number }) =>
+  transactions: (f: { account_id?: number; security_id?: number; type?: string; from?: string; to?: string; q?: string; limit?: number; offset?: number }) =>
     request<{ transactions: Transaction[]; total: number }>(`/api/transactions${qs(f)}`),
+  security: (id: number) => request<SecurityDetail>(`/api/securities/${id}`),
+  refreshSecurity: (id: number) => request<SecurityDetail>(`/api/securities/${id}/metadata`, { method: "POST" }),
   imports: () => request<Import[]>("/api/imports"),
   upload: (file: File, source: string, asOf: string) => {
     const fd = new FormData();

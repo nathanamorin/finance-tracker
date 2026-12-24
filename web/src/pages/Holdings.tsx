@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type Holding, type Performance } from "../api";
 import { humanize, money, percent, shares, shortDate } from "../format";
+import { SecurityDetail } from "./SecurityDetail";
 
 const signed = (v: number) => (v > 0 ? "+" : "") + money(v);
 
@@ -8,6 +9,7 @@ export function Holdings({ includeUnvested }: { includeUnvested: boolean }) {
   const [rows, setRows] = useState<Holding[]>();
   const [perf, setPerf] = useState<Performance[]>([]);
   const [error, setError] = useState<string>();
+  const [selected, setSelected] = useState<number>();
   useEffect(() => {
     // Unvested rows are always shown; the toggle decides whether they count.
     api.holdings(true).then(setRows).catch((e) => setError(e.message));
@@ -28,7 +30,7 @@ export function Holdings({ includeUnvested }: { includeUnvested: boolean }) {
       <div className="card-head">
         <h2>Current positions</h2>
         <span className="sub">
-          from each account's latest snapshot · {money(ownedTotal)} owned
+          from each account's latest snapshot · select a row for details · {money(ownedTotal)} owned
           {unvestedTotal > 0 && ` · ${money(unvestedTotal)} unvested (${includeUnvested ? "included" : "not included"} in totals)`}
         </span>
       </div>
@@ -39,16 +41,29 @@ export function Holdings({ includeUnvested }: { includeUnvested: boolean }) {
           <table>
             <thead>
               <tr>
-                <th>Symbol</th><th>Name</th><th>Type</th><th>Account</th>
+                <th>Symbol</th><th>Name</th><th>Asset class</th><th>Account</th>
                 <th className="num">Shares</th><th className="num">Price</th><th className="num">Value</th><th className="num">Weight</th><th>As of</th>
               </tr>
             </thead>
             <tbody>
               {ordered.map((h) => (
-                <tr key={`${h.account_id}-${h.security_id}-${h.unvested}`} className={h.unvested ? "unvested" : undefined}>
-                  <td><strong>{h.symbol ?? "—"}</strong></td>
+                <tr
+                  key={`${h.account_id}-${h.security_id}-${h.unvested}`}
+                  className={`clickable${h.unvested ? " unvested" : ""}`}
+                  onClick={() => setSelected(h.security_id)}
+                >
+                  <td>
+                    <button className="linkish strong" onClick={(e) => { e.stopPropagation(); setSelected(h.security_id); }} title="Show details">
+                      {h.symbol ?? "—"}
+                    </button>
+                  </td>
                   <td className="wrap">{h.security_name}</td>
-                  <td>{h.unvested ? <span className="pill unvested" title="Granted but not yet vested; not owned yet">Unvested RSU</span> : <span className="pill" title={h.asset_class ? humanize(h.security_type) : undefined}>{h.asset_class ? h.asset_class.replace(/--/g, " · ") : humanize(h.security_type)}</span>}</td>
+                  <td>
+                    {h.unvested && <span className="pill unvested" title="Granted but not yet vested; not owned yet">Unvested RSU</span>}{" "}
+                    <span className="pill" title={[humanize(h.security_type), h.asset_class?.replace(/--/g, " · ")].filter(Boolean).join(" · ")}>
+                      {h.asset_class_label ?? (h.asset_class ? h.asset_class.replace(/--/g, " · ") : humanize(h.security_type))}
+                    </span>
+                  </td>
                   <td>{h.account_name}</td>
                   <td className="num">{shares(h.quantity)}</td>
                   <td className="num">{h.price != null ? money(h.price) : "—"}</td>
@@ -62,6 +77,7 @@ export function Holdings({ includeUnvested }: { includeUnvested: boolean }) {
         </div>
       )}
     </div>
+    {selected != null && <SecurityDetail securityId={selected} holdings={rows} onClose={() => setSelected(undefined)} />}
     {perf.length > 0 && (
       <div className="card">
         <div className="card-head">
