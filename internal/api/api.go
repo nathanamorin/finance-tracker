@@ -97,6 +97,7 @@ func New(cfg Config, stores *store.Manager, registry *ingest.Registry, webFS fs.
 	g.GET("/reports/value-history", s.valueHistory)
 	g.GET("/reports/cash-flow", s.cashFlow)
 	g.GET("/reports/income", s.incomeBySecurity)
+	g.GET("/reports/contributions", s.contributions)
 	g.GET("/settings/:key", s.getSetting)
 	g.PUT("/settings/:key", s.putSetting, middleware.BodyLimit("80K"))
 
@@ -435,6 +436,14 @@ func (s *Server) incomeBySecurity(c echo.Context) error {
 		return err
 	}
 	return c.JSON(http.StatusOK, rows)
+}
+
+func (s *Server) contributions(c echo.Context) error {
+	out, err := st(c).Contributions(c.Request().Context(), queryInt(c, "account_id"))
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, out)
 }
 
 // getSetting returns {"value": <json or null>}.

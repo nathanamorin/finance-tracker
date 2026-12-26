@@ -89,12 +89,12 @@ h2 { font-size: 1rem; }
 
 .app { max-width: 1200px; margin: 0 auto; padding: 0 16px 48px; }
 header.top {
-  display: flex; align-items: center; gap: 24px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
   padding: 16px 0; border-bottom: 1px solid var(--border); margin-bottom: 24px;
 }
 nav.tabs { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
 nav.tabs button {
-  background: none; border: 0; color: var(--text-2); font: inherit; padding: 6px 12px;
+  background: none; border: 0; color: var(--text-2); font: inherit; padding: 6px 10px;
   border-radius: 8px; cursor: pointer;
 }
 nav.tabs button:hover { background: var(--surface-2); }
@@ -210,3 +210,6 @@ dl.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px,
 dl.facts dt { color: var(--muted); font-size: 0.78rem; }
 dl.facts dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .detail-body { padding: 16px; } }
+.grid-2.even { grid-template-columns: 1fr 1fr; }
+@media (max-width: 860px) { .grid-2.even { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .hide-sm { display: none; } td.src { white-space: normal; } }

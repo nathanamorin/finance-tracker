@@ -347,3 +347,65 @@ export function BucketStackChart({ years, startYear, buckets }: { years: Project
     </>
   );
 }
+
+/** Contributions per period, stacked by series; outflows stack below zero. */
+export function ContributionBars({ data, series, labelFormat }: { data: Record<string, number | string>[]; series: { key: string; name: string; color: string }[]; labelFormat: (p: string) => string }) {
+  if (data.length === 0) return <div className="empty">No contributions recorded yet.</div>;
+  return (
+    <>
+      <div className="legend" style={{ marginBottom: 8 }}>
+        {series.map((s) => (
+          <span key={s.key}><span className="key swatch" style={{ background: s.color }} />{s.name}</span>
+        ))}
+      </div>
+      <div style={{ width: "100%", height: 300 }}>
+        <ResponsiveContainer>
+          <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barCategoryGap={2} stackOffset="sign">
+            <CartesianGrid stroke="var(--grid)" vertical={false} />
+            <XAxis dataKey="period" {...axisProps} tickFormatter={labelFormat} minTickGap={24} />
+            <YAxis {...axisProps} axisLine={false} tickFormatter={moneyCompact} width={64} />
+            <Tooltip content={<ChartTooltip labelFormat={labelFormat} total />} cursor={{ fill: "var(--surface-2)" }} />
+            {series.map((s) => (
+              <Bar key={s.key} dataKey={s.key} name={s.name} stackId="c" fill={s.color} stroke="var(--surface)" strokeWidth={1} maxBarSize={56} isAnimationActive={false} />
+            ))}
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </>
+  );
+}
+
+/** Running total of contributions; the dashed line is the part counted in net contributions. */
+export function CumulativeContributions({ points, showNet }: { points: { date: string; total: number; net: number }[]; showNet: boolean }) {
+  if (points.length < 2) return <div className="empty">Not enough history yet.</div>;
+  return (
+    <>
+      <div className="legend" style={{ marginBottom: 8 }}>
+        <span><span className="key" style={{ background: "var(--series-1)" }} />{showNet ? "All sources shown" : "Net contributions"}</span>
+        {showNet && (
+          <span style={{ color: "var(--muted)" }}><span className="key dashed" /><span style={{ color: "var(--text-2)" }}>Counted in net contributions</span></span>
+        )}
+      </div>
+      <div style={{ width: "100%", height: 260 }}>
+        <ResponsiveContainer>
+          <ComposedChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+            <defs>
+              <linearGradient id="cumFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--series-1)" stopOpacity={0.18} />
+                <stop offset="100%" stopColor="var(--series-1)" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid stroke="var(--grid)" vertical={false} />
+            <XAxis dataKey="date" {...axisProps} tickFormatter={monthLabel} minTickGap={40} />
+            <YAxis {...axisProps} axisLine={false} tickFormatter={moneyCompact} width={64} />
+            <Tooltip content={<ChartTooltip labelFormat={shortDate} />} cursor={{ stroke: "var(--axis)", strokeWidth: 1 }} />
+            <Area type="stepAfter" dataKey="total" name={showNet ? "All sources" : "Net contributions"} stroke="var(--series-1)" strokeWidth={2} fill="url(#cumFill)" activeDot={{ r: 4, stroke: "var(--surface)", strokeWidth: 2 }} isAnimationActive={false} />
+            {showNet && (
+              <Line type="stepAfter" dataKey="net" name="Counted in net" stroke="var(--muted)" strokeWidth={2} strokeDasharray="5 3" dot={false} activeDot={{ r: 4, stroke: "var(--surface)", strokeWidth: 2 }} isAnimationActive={false} />
+            )}
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+    </>
+  );
+}

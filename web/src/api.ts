@@ -212,6 +212,22 @@ export interface ValueHistory {
 
 export interface IncomeRow { period: string; security_id: number | null; label: string; name: string; amount: number }
 
+export interface ContributionSource { id: string; label: string; counts_in_net: boolean; outflow: boolean; note: string }
+export interface ContributionEvent {
+  date: string;
+  account_id: number;
+  account_name: string;
+  account_type: string;
+  source: string;
+  amount: number;
+  description: string;
+  kind: "transaction" | "plan_summary" | "equity_vest";
+  transaction_id?: number;
+  period_start?: string;
+  counts_in_net: boolean;
+}
+export interface Contributions { sources: ContributionSource[]; events: ContributionEvent[]; notes: string[] }
+
 export interface CashFlowRow {
   period: string;
   contributions: number;
@@ -285,6 +301,7 @@ export const api = {
     request<ValueHistory>(`/api/reports/value-history${qs({ interval, account_id: accountId, include_unvested: includeUnvested ? 1 : undefined })}`),
   income: (interval: string, accountId?: number) =>
     request<IncomeRow[]>(`/api/reports/income${qs({ interval, account_id: accountId })}`),
+  contributions: (accountId?: number) => request<Contributions>(`/api/reports/contributions${qs({ account_id: accountId })}`),
   cashFlow: (interval: string, accountId?: number) =>
     request<CashFlowRow[]>(`/api/reports/cash-flow${qs({ interval, account_id: accountId })}`),
 };

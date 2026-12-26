@@ -92,6 +92,30 @@ source would make this exact. Accounts with no transactions at all (such as
 recorded balances instead, carried forward from each balance date, and add
 nothing before their first balance.
 
+## Contributions
+
+The **Contributions** tab shows where money came from and when. `GET
+/api/reports/contributions` returns every movement of money into or out of
+an account, tagged with a source. The page aggregates them in the browser
+(`web/src/contributions.ts`, unit-tested):
+
+- **Ledger flows** are the same transactions as "net contributions" elsewhere, so the two agree.
+  The method comes from each transaction's type and description: bank
+  transfers (ACH/EFT), payroll and employer, checks and wires, transfers and rollovers in,
+  other deposits, and withdrawals and transfers out. They're only as specific as the source file.
+- **401(k) contributions** come from the fund summaries' "Other Activity":
+  your contributions and employer match, net of fees. Successive downloads overlap
+  (Jan–Mar, then Jan–Jun), so periods that share a start date are
+  differenced, and each later download adds only what's new. A period that starts
+  inside one already counted, on a different start date, can't be split. It's
+  skipped and noted on the page.
+- **Vested RSUs** are valued as reported, or else at the nearest known price.
+- The last two aren't part of net contributions elsewhere, so they're labelled "not in net", and a
+  switch hides them. The tab shows totals (added, withdrawn, net, this year,
+  last 12 months), contributions per month, quarter or year stacked by source or account
+  (withdrawals below zero), a cumulative chart, breakdowns by source, account and
+  year, and the full list.
+
 ## Ticker metadata
 
 Every security with a ticker symbol is looked up through public market-data
@@ -280,6 +304,7 @@ All endpoints under `/api` require SSO.
 `source`, `as_of`), `GET /api/imports/:id/file`, `DELETE /api/imports/:id`,
 `GET /api/reports/value-history?interval=day|week|month` (each point includes `by_account`), `/api/reports/cash-flow?interval=month|year`,
 `/api/reports/income?interval=month|year` (income by security, for the stacked income chart),
+`/api/reports/contributions?account_id` (every contribution event, tagged with its source),
 `GET/PUT /api/settings/:key` (per-user JSON settings).
 `GET /healthz` is unauthenticated.
 
